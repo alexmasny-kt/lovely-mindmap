@@ -38,14 +38,16 @@ class View {
     if (this.main.isCanvasActive()) this.main.canvas.deselectAll()
   }
 
-  useCreation(node: M.Node) {
+  useCreation(node: M.Node): boolean {
     const canvas = this.main.canvas
+    if (!this.main.isCanvasActive(canvas) || canvas.readonly || node.destroyed) return false
     this.main.scheduleCanvasTask(
       () => {
-        if (!node.destroyed && canvas.selection?.has(node)) node.startEditing()
+        if (!canvas.readonly && !node.destroyed && canvas.selection?.has(node)) node.startEditing()
       },
       this.main.setting.MACRO_TASK_DELAY
     )
+    return true
   }
 
   creation2Navigation() {
@@ -57,8 +59,8 @@ class View {
     selection.focus()
   }
 
-  touch2Navigation() {
-    if (!this.main.isCanvasActive()) return
+  touch2Navigation(): boolean {
+    if (!this.main.isCanvasActive()) return false
     const viewportBBox = this.main.canvas.getViewportBBox()
     const centerPoint: M.Position = [
       (viewportBBox.minX + viewportBBox.maxX) / 2,
@@ -67,7 +69,9 @@ class View {
 
     const viewportNodes = this.main.canvas.getViewportNodes()
     const res = findClosestNodeByBbox(centerPoint, viewportNodes)
-    if (res.node) this.zoomToNode(res.node)
+    if (!res.node) return false
+    this.zoomToNode(res.node)
+    return true
   }
 
   zoomToNode(node: M.Node) {

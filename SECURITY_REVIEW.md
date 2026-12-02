@@ -40,6 +40,25 @@ These runtime findings primarily concern integrity, availability, and cleanup.
 They are not evidence of an attacker-controlled remote-code-execution path or
 intentional data theft.
 
+## Keyboard follow-up in 1.0.6
+
+An installed-copy report identified `Tab` moving focus through the Canvas card
+toolbar instead of creating a child. The shortcut callback returned `undefined`
+after queuing a debounced edit. Both the public `Scope` contract and the keyboard
+dispatcher in the official Obsidian 1.15.1 release confirm that only a synchronous
+`false` return value cancels the normal key action.
+
+Accepted Canvas actions now cancel that action immediately, while retaining the
+existing cancellation checks on delayed edits. Text editing, input fields,
+toolbar buttons, composition events, and already handled keys keep their native
+behavior. Read-only canvases reject creation and editing before scheduling and
+again before a queued change executes.
+
+The focused regression suite contains 18 tests. Seven fail when the same suite
+is run against the exact 1.0.5 source; all pass with this correction. The focus
+transition is simulated in the tests. This is not a full Obsidian/Electron UI
+test and does not establish that every installed-plugin conflict is resolved.
+
 ## Verification
 
 Regression tests compile the actual plugin and run it with mocked Obsidian APIs
@@ -73,4 +92,5 @@ installed plugin.
 - [Original 1.0.4 release](https://github.com/shaunhurryup/lovely-mindmap/releases/tag/1.0.4)
 - [Obsidian plugin security](https://obsidian.md/help/Extending%2BObsidian/Plugin%2Bsecurity)
 - [Obsidian 1.1.9 public Canvas release](https://obsidian.md/changelog/2022-12-23-desktop-v1.1.9/)
+- [Official Obsidian 1.15.1 release inspected for keyboard dispatch](https://github.com/obsidianmd/obsidian-releases/releases/tag/v1.15.1)
 - [esbuild development-server advisory](https://github.com/evanw/esbuild/security/advisories/GHSA-67mh-4wv8-2f99)

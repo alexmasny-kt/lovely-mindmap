@@ -1,8 +1,18 @@
-import { KeymapContext, KeymapEventHandler, KeymapEventListener, Modifier } from 'obsidian'
+import { KeymapContext, KeymapEventHandler, Modifier } from 'obsidian'
 import { Node } from './node'
 import LovelyMindmap from '../main'
 import autobind from 'autobind-decorator'
 import { convertHotkey2Array, debounce } from '../tool'
+
+// Actions report acceptance synchronously, including actions that queue an edit.
+type ShortcutAction = (event: KeyboardEvent, context: KeymapContext) => boolean
+
+const INTERACTIVE_TARGETS = [
+  'input', 'textarea', 'select', 'button', 'a[href]',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[role="textbox"]', '[role="searchbox"]', '[role="combobox"]',
+  '[role="button"]', '[role="toolbar"]', '[role="menuitem"]',
+].join(', ')
 
 
 /**
@@ -29,7 +39,7 @@ class Keymap {
     console.debug('selections:\n', this.main.canvas.selection.values().next())
   }
 
-  nodeNavigation(_: unknown, context: KeymapContext) {
+  nodeNavigation(_: unknown, context: KeymapContext): boolean {
     type Key = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'
     const { key } = context as Omit<KeymapContext, 'key'> & { key: Key }
 
@@ -37,7 +47,7 @@ class Keymap {
     if (!selection || selection.isEditing) {
       // const notice = new Notice('')
       // notice.setMessage('Press `cmd + Esc` to exit creating view')
-      return
+      return false
     }
     const { OFFSET_WEIGHT } = this.main.setting
 
@@ -81,7 +91,9 @@ class Keymap {
 
     if (midpoints.length > 0) {
       this.main.view.zoomToNode(midpoints[0].node)
+      return true
     }
+    return false
   }
 
   blurNode() {
@@ -97,26 +109,41 @@ class Keymap {
   }
 
 
-  focusNode() {
+  focusNode(): boolean {
     if (this.main.view.isTouching()) {
-      this.main.view.touch2Navigation()
-      return
+      return this.main.view.touch2Navigation()
     }
 
     const navigationNode = this.main.node.getNavigationNode()
     if (navigationNode) {
-      this.main.view.useCreation(navigationNode)
-      return
+      return this.main.view.useCreation(navigationNode)
     }
+    return false
+  }
+
+  private isInteractiveTarget(event: KeyboardEvent): boolean {
+    // composedPath also covers an editable/control inside a shadow root. Avoid
+    // instanceof checks so shortcuts behave consistently in pop-out windows.
+    const targets = typeof event.composedPath === 'function' ? event.composedPath() : [event.target]
+    return targets.some(target => {
+      const element = target as HTMLElement | null
+      return !!element && typeof element.closest === 'function' &&
+        (element.isContentEditable || !!element.closest(INTERACTIVE_TARGETS))
+    })
   }
 
   register(
     modifiers: Modifier[],
     key: string | null,
-    func: KeymapEventListener
+    func: ShortcutAction
   ): KeymapEventHandler {
     return this.main.app.scope.register(modifiers, key, (event, context) => {
-      if (this.main.isCanvasActive()) return func(event, context)
+      if (!this.main.isCanvasActive() || event.defaultPrevented || event.isComposing || this.isInteractiveTarget(event)) return
+
+      // Obsidian's Scope cancels native keyboard handling only for a synchronous
+      // false result. In particular, Tab must not move DOM focus before a queued
+      // node creation runs. Unavailable actions leave normal keyboard input alone.
+      if (func(event, context)) return false
     })
   }
 
@@ -134,7 +161,7 @@ class Keymap {
     if (!this.main.isCanvasActive()) return
     const { hotkeys } = this.main.setting
 
-    const registerHotkey = (action: M.NodeActionName, callback: KeymapEventListener) => {
+    const registerHotkey = (action: M.NodeActionName, callback: ShortcutAction) => {
       if (options?.[action]) {
         this.hotkeys.push(options[action]());
       } else {

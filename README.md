@@ -2,6 +2,38 @@
 
 Obsidian canvas plugin to build your own knowledge graph with smiles : )
 
+## Shortcut fix 1.0.6
+
+Canvas shortcuts now stop their default keyboard action as soon as the plugin
+accepts them. This prevents `Tab` from moving focus to the card's toolbar before
+the delayed child-card creation runs. Editing text and using toolbar controls
+keep their normal keyboard behavior.
+
+### Getting started in Canvas
+
+1. Enable Lovely-Mindmap and open a `.canvas` file.
+2. Double-click empty space to create the first text card, then enter its text.
+3. Click empty space to stop editing, then click the card once to select it.
+   There should be no text caret inside the card.
+4. Press `Tab` to create a connected child card to its right.
+5. Press `F` to edit the selected card. For this shortcut, use a keyboard layout
+   that produces the Latin letter `f`.
+
+| Shortcut | Action outside text editing |
+| --- | --- |
+| `Tab` | Create a child of the selected card. |
+| `Enter` | Create the next sibling; the selected card must already have a parent. |
+| `Shift + Enter` | Create the previous sibling. |
+| `F` | Edit the selected card, or select a visible card if none is selected. |
+| `Option/Alt + Arrow keys` | Navigate between visible cards. |
+| `Cmd/Ctrl + Escape` | Leave text editing; press again to clear the selection. |
+
+While a text card is being edited, `Tab` keeps its normal indentation behavior
+and `Enter` adds a new line. A root card has no siblings until it is connected to
+a parent. In the plugin settings, enable **Auto Focus** if new cards should enter
+text editing automatically; it is off by default. The three card-creation
+shortcuts can also be changed there.
+
 ## Maintenance update 1.0.5
 
 This update fixes Canvas lifecycle and data-integrity problems in the original

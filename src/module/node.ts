@@ -65,9 +65,19 @@ class Node {
     return toNodes.filter((node: M.Node) => node.id !== target.id)
   }
 
+  private getWritableNavigationNode(): M.Node | null {
+    return this.main.canvas?.readonly ? null : this.getNavigationNode()
+  }
+
+  createChildren(): boolean {
+    if (!this.getWritableNavigationNode()) return false
+    this.createChildrenDebounced()
+    return true
+  }
+
   @debounce()
-  createChildren() {
-    const selection = this.getNavigationNode()
+  private createChildrenDebounced() {
+    const selection = this.getWritableNavigationNode()
     if (!selection) return
 
     const {
@@ -129,18 +139,35 @@ class Node {
     this.main.view.zoomToNode(childNode)
   }
 
+  createBeforeSibNode(): boolean {
+    if (!this.canCreateSibling()) return false
+    this.createBeforeSibNodeDebounced()
+    return true
+  }
+
   @debounce()
-  createBeforeSibNode() {
+  private createBeforeSibNodeDebounced() {
     this.createSibNodeHelper(true);
   }
 
+  createAfterSibNode(): boolean {
+    if (!this.canCreateSibling()) return false
+    this.createAfterSibNodeDebounced()
+    return true
+  }
+
   @debounce()
-  createAfterSibNode() {
+  private createAfterSibNodeDebounced() {
     this.createSibNodeHelper(false);
   }
 
+  private canCreateSibling(): boolean {
+    const selection = this.getWritableNavigationNode()
+    return !!selection && this.getFromNodes(selection).length > 0
+  }
+
   private createSibNodeHelper(isBefore: boolean) {
-    const selection = this.getNavigationNode();
+    const selection = this.getWritableNavigationNode();
     if (!selection) return;
 
     const {

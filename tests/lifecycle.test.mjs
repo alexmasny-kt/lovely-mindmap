@@ -149,10 +149,22 @@ function createHarness(initialCanvas = null, savedSettings = null) {
         callbacks.forEach(timer => timer.callback())
       }
     },
-    press(key) {
-      const handler = [...keys].find(handler => handler.key === key)
+    press(key, { modifiers = [], target = null, nativeDefault = () => {}, ...eventState } = {}) {
+      const handler = [...keys].find(handler => handler.key === key &&
+        handler.modifiers.join('+') === modifiers.join('+'))
       assert.ok(handler, `Expected a registered ${key} shortcut`)
-      handler.callback({}, { key })
+      const event = {
+        target,
+        defaultPrevented: false,
+        isComposing: false,
+        preventDefault() { this.defaultPrevented = true },
+        ...eventState,
+      }
+      const result = handler.callback(event, { key })
+      // Match Obsidian's Scope/Keymap contract, then the browser default action.
+      if (result === false) event.preventDefault()
+      if (!event.defaultPrevented) nativeDefault()
+      return { result, event }
     },
   }
 }
@@ -343,4 +355,161 @@ test('disabling during asynchronous settings load prevents later activation', as
   assert.equal(h.keys.size, 0)
   assert.equal(h.plugin.commands.length, 0)
   assert.equal(h.listeners.size, 0)
+})
+
+test('Tab cancels native focus traversal before delayed child creation', async () => {
+  const canvas = makeCanvas('A')
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  const selection = canvas.nodes[0]
+  let nativeFocusMoves = 0
+  const { result, event } = h.press('Tab', {
+    nativeDefault() {
+      // Model native focus traversal before debounce, including a host that
+      // clears node focus. Obsidian's CSS focus and DOM focus are distinct.
+      nativeFocusMoves++
+      selection.isFocused = false
+    },
+  })
+  assert.equal(result, false)
+  assert.equal(event.defaultPrevented, true)
+  assert.equal(nativeFocusMoves, 0)
+  assert.equal(canvas.created.length, 0, 'Creation is still queued')
+  h.flush()
+  assert.equal(canvas.created.length, 1)
+})
+
+test('Enter and Shift+Enter consume accepted sibling shortcuts synchronously', async () => {
+  for (const modifiers of [[], ['Shift']]) {
+    const canvas = makeCanvas('A')
+    const child = makeNode('child', 300, 0)
+    canvas.nodes.push(child)
+    canvas.edges.push({ from: { node: canvas.nodes[0] }, to: { node: child } })
+    canvas.selection = new Set([child])
+    const h = createHarness(canvas)
+    await h.plugin.onload()
+    let nativeActions = 0
+    const { result } = h.press('Enter', { modifiers, nativeDefault() { nativeActions++ } })
+    assert.equal(result, false)
+    assert.equal(nativeActions, 0)
+    h.flush()
+    assert.equal(canvas.created.length, 1)
+  }
+})
+
+test('unavailable Canvas shortcuts leave native handling alone', async () => {
+  const canvas = makeCanvas('A')
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  let nativeActions = 0
+  const nativeDefault = () => { nativeActions++ }
+  assert.equal(h.press('Enter', { nativeDefault }).result, undefined, 'A root node has no sibling parent')
+  assert.equal(h.press('ArrowRight', { modifiers: ['Alt'], nativeDefault }).result, undefined, 'No navigation target')
+  canvas.selection.clear()
+  assert.equal(h.press('Tab', { nativeDefault }).result, undefined, 'No node selected')
+  h.activate(makeCanvas('empty', true))
+  assert.equal(h.press('F', { nativeDefault }).result, undefined, 'No visible node to focus')
+  assert.equal(nativeActions, 4)
+  assert.equal(h.timers.size, 0)
+})
+
+test('Tab, Enter and F preserve native input while a card is being edited', async () => {
+  const canvas = makeCanvas('A')
+  canvas.nodes[0].isEditing = true
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  const nativeKeys = []
+  for (const key of ['Tab', 'Enter', 'F']) {
+    const { result, event } = h.press(key, { nativeDefault() { nativeKeys.push(key) } })
+    assert.equal(result, undefined)
+    assert.equal(event.defaultPrevented, false)
+  }
+  assert.deepEqual(nativeKeys, ['Tab', 'Enter', 'F'])
+  assert.equal(h.timers.size, 0)
+  assert.equal(canvas.created.length, 0)
+})
+
+test('editable fields, search and toolbar controls retain their keyboard behavior', async () => {
+  const canvas = makeCanvas('A')
+  const child = makeNode('child', 300, 0)
+  canvas.nodes.push(child)
+  canvas.edges.push({ from: { node: canvas.nodes[0] }, to: { node: child } })
+  canvas.selection = new Set([child])
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  const selectors = [
+    'input', 'textarea', 'select', 'button', 'a[href]',
+    '[contenteditable]:not([contenteditable="false"])',
+    '[role="searchbox"]', '[role="textbox"]', '[role="toolbar"]',
+  ]
+  for (const selector of selectors) {
+    // Stub the standard DOM closest() result for each interactive ancestor,
+    // including descendants such as the icon inside a toolbar button.
+    const target = { closest: query => query.split(',').some(part => part.trim() === selector) ? target : null }
+    const nativeKeys = []
+    for (const key of ['Tab', 'Enter', 'F']) {
+      const { result } = h.press(key, { target, nativeDefault() { nativeKeys.push(key) } })
+      assert.equal(result, undefined, `${selector} must retain ${key}`)
+    }
+    assert.deepEqual(nativeKeys, ['Tab', 'Enter', 'F'])
+  }
+  assert.equal(h.timers.size, 0)
+  assert.equal(canvas.created.length, 0)
+  assert.equal(child.edits, 0)
+})
+
+test('composed editable targets, IME composition and handled events are not intercepted', async () => {
+  const canvas = makeCanvas('A')
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  const editor = { isContentEditable: true, closest: () => null }
+  const host = { closest: () => null }
+  const eventStates = [
+    { target: host, composedPath: () => [editor, host] },
+    { isComposing: true },
+    { defaultPrevented: true },
+  ]
+  for (const eventState of eventStates) {
+    assert.equal(h.press('Tab', eventState).result, undefined)
+  }
+  assert.equal(h.timers.size, 0)
+})
+
+test('F and directional navigation consume only the actions they perform', async () => {
+  const canvas = makeCanvas('A')
+  const right = makeNode('right', 300, 0)
+  canvas.nodes.push(right)
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  assert.equal(h.press('ArrowRight', { modifiers: ['Alt'] }).result, false)
+  assert.equal(canvas.selection.has(right), true)
+  assert.equal(h.press('F').result, false)
+  h.flush()
+  assert.equal(right.edits, 1)
+  assert.equal(h.press('F').result, undefined, 'F remains ordinary input while editing')
+})
+
+test('read-only Canvas rejects creating/editing and rechecks queued mutations', async () => {
+  const canvas = makeCanvas('A')
+  const child = makeNode('child', 300, 0)
+  canvas.nodes.push(child)
+  canvas.edges.push({ from: { node: canvas.nodes[0] }, to: { node: child } })
+  canvas.selection = new Set([child])
+  canvas.readonly = true
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  for (const key of ['Tab', 'Enter', 'F']) {
+    assert.equal(h.press(key).result, undefined)
+  }
+  assert.equal(h.timers.size, 0)
+  canvas.readonly = false
+  assert.equal(h.press('Tab').result, false)
+  canvas.readonly = true
+  h.flush()
+  assert.equal(canvas.created.length, 0)
+  canvas.readonly = false
+  assert.equal(h.press('F').result, false)
+  canvas.readonly = true
+  h.flush()
+  assert.equal(child.edits, 0)
 })
