@@ -1,6 +1,7 @@
 import { Notice, Setting as ObsidianSetting, PluginSettingTab } from 'obsidian';
 import LovelyMindmap from '../main';
 import { convertHotkey2Array } from '../tool';
+import { codeBuild } from './diagnostics';
 
 export interface PluginSettings {
   autoFocus: boolean;
@@ -88,6 +89,7 @@ class Setting extends PluginSettingTab {
 
     containerEl.empty();
     containerEl.createEl('h3', { text: '🤗 Lovely Mindmap Settings' })
+    containerEl.createEl('p', { text: `Loaded code ${codeBuild} / manifest ${this.main.manifest.version}` })
     this.addAutoFocus()
     this.addCreateChildHotkey()
     this.addCreateBeforeSibHotKey()

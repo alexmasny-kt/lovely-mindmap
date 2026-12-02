@@ -39,6 +39,23 @@ class Node {
     return selections.values().next().value ?? null
   }
 
+  deleteSelectedNode(): boolean {
+    const canvas = this.main.canvas
+    const selection = this.getSingleSelection()
+    // Canvas selections may also contain edges. Only remove a single card,
+    // leaving text editing and other native keyboard actions untouched.
+    if (!selection || selection.isEditing || selection.destroyed || canvas.readonly ||
+      typeof selection.x !== 'number' || typeof selection.y !== 'number' ||
+      typeof selection.width !== 'number' || typeof selection.height !== 'number' ||
+      typeof canvas.deleteSelection !== 'function') return false
+
+    // Canvas owns card removal, attached edges and undo history. This does not
+    // delete the vault file represented by a file card.
+    canvas.deleteSelection()
+    this.main.view.focusCanvas()
+    return true
+  }
+
   getFromNodes(node: M.Node | null | undefined): M.Node[] {
     if (!node || !this.main.isCanvasActive()) return []
     const fromNodeFilter = (edge: M.Edge) => edge.to.node.id === node.id
@@ -114,7 +131,7 @@ class Node {
       },
       text: '',
       focus: false,
-      save: true,
+      save: false,
     })
 
     const data = this.main.canvas.getData()
@@ -135,6 +152,10 @@ class Node {
     })
 
     this.main.layout.useSide(selection, sibNodes.concat(childNode))
+
+    // Save the card, its edge and final positions together. Saving inside
+    // createTextNode would omit the later edge/layout from disk and undo history.
+    this.main.canvas.requestSave()
 
     this.main.view.zoomToNode(childNode)
   }
@@ -193,7 +214,7 @@ class Node {
       },
       text: '',
       focus: false,
-      save: true,
+      save: false,
     });
 
     const data = this.main.canvas.getData();
@@ -214,6 +235,7 @@ class Node {
     });
 
     this.main.layout.useSide(fromNode, toNodes.concat(willInsertedNode));
+    this.main.canvas.requestSave();
     this.main.view.zoomToNode(willInsertedNode);
   }
 }

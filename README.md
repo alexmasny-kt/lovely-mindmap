@@ -2,6 +2,27 @@
 
 Obsidian canvas plugin to build your own knowledge graph with smiles : )
 
+## Canvas focus and deletion update 1.0.7
+
+- `Backspace` and `Delete` remove a single selected card using Canvas's own
+  deletion operation. Attached edges and undo history stay under Canvas's
+  control; a file represented by a card is not deleted from the vault. This
+  also works with focus on a floating card-toolbar button such as **Remove**.
+- Navigation shortcuts run only when the keyboard event comes from the active
+  Canvas. A retained Canvas selection no longer lets typing or navigating in
+  Notebook Navigator's sidebar create or remove cards.
+- Leaving card editing with `Cmd/Ctrl + Escape` restores keyboard focus to the
+  Canvas, so the next navigation shortcut has a definite target.
+- Editors and embedded viewers retain their native keyboard behavior. `Tab`
+  navigation and `Enter` activation on toolbar buttons stay native.
+- Creating a child or sibling now saves the card, connecting edge and final
+  layout together. Previously the edge could appear on screen but be absent
+  from the saved `.canvas` file and from redo history.
+- **Show shortcut diagnostics** in the command palette reports the loaded code
+  build, manifest version, bindings and Canvas state. The report contains no
+  note text, filenames or paths and is not sent anywhere. The plugin settings
+  also display both the loaded code and manifest versions.
+
 ## Shortcut fix 1.0.6
 
 Canvas shortcuts now stop their default keyboard action as soon as the plugin
@@ -27,12 +48,19 @@ keep their normal keyboard behavior.
 | `F` | Edit the selected card, or select a visible card if none is selected. |
 | `Option/Alt + Arrow keys` | Navigate between visible cards. |
 | `Cmd/Ctrl + Escape` | Leave text editing; press again to clear the selection. |
+| `Backspace` / `Delete` | Remove the selected card; `Cmd/Ctrl + Z` undoes the removal. |
 
 While a text card is being edited, `Tab` keeps its normal indentation behavior
 and `Enter` adds a new line. A root card has no siblings until it is connected to
 a parent. In the plugin settings, enable **Auto Focus** if new cards should enter
 text editing automatically; it is off by default. The three card-creation
 shortcuts can also be changed there.
+
+If the shortcuts do not respond, check that **Loaded code** and **Manifest** in
+Lovely-Mindmap's settings both show `1.0.7`. After selecting a card, run
+**Lovely-Mindmap: Show shortcut diagnostics** from the command palette to inspect
+the loaded bindings and state. **Lovely-Mindmap: Blur node** can also be run from
+the palette; its keyboard shortcut is configured in Obsidian's Hotkeys settings.
 
 ## Maintenance update 1.0.5
 
@@ -67,6 +95,12 @@ and `styles.css` in your vault's `.obsidian/plugins/lovely-mindmap/` directory,
 then reload Obsidian and enable the plugin. Preserve your existing `data.json`
 when replacing an installed copy. Back up the vault before replacing a plugin.
 
+If an older build has created connections that are still visible on an open
+Canvas, drag any card slightly with the mouse, release it and wait a few seconds
+before quitting. This makes Canvas save its current cards and connections,
+including any connections omitted by the old premature-save bug. To restore the
+card's position, drag it back rather than using undo on the old history.
+
 If an older copy of Lovely-Mindmap was enabled during the current Obsidian
 session, fully restart Obsidian once after replacing it: the old version can leave
 workspace listeners and timers alive even after it is disabled.
@@ -77,7 +111,33 @@ you install. This update adds no network requests or telemetry.
 
 The manifest now requires Obsidian 1.1.9 or later, a public release with Canvas.
 Use an up-to-date Obsidian installation. Canvas internals are not a stable public
-API; automated tests use a mocked host and do not replace testing inside Obsidian.
+API. Automated regression tests use a mocked host; runtime verification is
+described separately below.
+
+### Runtime verification for 1.0.7
+
+The production bundle was checked in the official Obsidian **1.15.1** desktop
+application on Linux, with **Notebook Navigator 3.5.3** enabled. Checks covered
+Canvas `Tab`, `F`, `Enter`, `Shift+Enter`, exiting the real editor iframe with
+`Ctrl+Escape`, retaining native text input, and keeping sidebar keyboard events
+out of Canvas. Deleting from the floating **Remove** and **Set color** buttons
+and undoing the deletion restored the selected card and its connecting edge.
+Deleting a file card also preserved the underlying note byte for byte; undo
+restored the card and edge. The diagnostics command opened successfully and
+reported both code and manifest version `1.0.7`.
+
+For all three creation shortcuts, the saved `.canvas` file was compared with
+the complete in-memory graph after autosave. Undo restored the previous graph;
+redo restored the new graph, including edges and final positions, on disk too.
+The automated suite contains 30 regression tests; lint, type checking and the
+production build also pass.
+
+The test environment used an isolated vault and a bootstrap shim that skipped
+Electron's single-instance profile lock because Unix sockets were unavailable.
+The harness did not patch Canvas, the renderer or the production plugin bundle. This
+does not validate macOS-specific key delivery or a user's custom hotkey setup.
+If the reported complete shortcut failure persists, use the diagnostics command
+to establish the actual loaded build and bindings before changing more code.
 
 ---
 

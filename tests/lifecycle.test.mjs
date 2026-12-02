@@ -33,13 +33,23 @@ function makeNode(id, x = 0, y = 0) {
 
 function makeCanvas(name, empty = false) {
   const nodes = empty ? [] : [makeNode(`${name}-root`)]
+  const wrapperEl = {
+    nodeType: 1,
+    focusCalls: 0,
+    contains(target) { return target === this || target?.canvasOwner === this },
+    focus() { this.focusCalls++ },
+  }
   const canvas = {
     name,
+    wrapperEl,
+    menu: { menuEl: { contains(target) { return target?.canvasMenuOwner === this } } },
     nodes,
     edges: [],
     selection: new Set(nodes),
     created: [],
     imported: [],
+    savedSnapshots: [],
+    deletions: 0,
     zooms: 0,
     getEdgesForNode(node) {
       assert.ok(node, 'Canvas must not receive an undefined parent')
@@ -49,17 +59,45 @@ function makeCanvas(name, empty = false) {
       const node = makeNode(`${name}-node-${this.created.length}`, options.pos.x, options.pos.y)
       this.created.push(options)
       this.nodes.push(node)
+      if (options.save) this.requestSave()
       return node
     },
     getData() {
-      return { nodes: this.nodes.map(node => ({ id: node.id })), edges: [], customMetadata: { retained: true } }
+      return {
+        nodes: this.nodes.map(({ id, x, y, width, height }) => ({ id, x, y, width, height })),
+        edges: this.edges.map(edge => ({
+          id: edge.id,
+          fromNode: edge.from.node.id,
+          fromSide: edge.from.side,
+          toNode: edge.to.node.id,
+          toSide: edge.to.side,
+        })),
+        customMetadata: { retained: true },
+      }
     },
-    importData(data) { this.imported.push(data) },
+    importData(data) {
+      this.imported.push(data)
+      this.edges = data.edges.map(edge => ({
+        id: edge.id,
+        from: { node: this.nodes.find(node => node.id === edge.fromNode), side: edge.fromSide },
+        to: { node: this.nodes.find(node => node.id === edge.toNode), side: edge.toSide },
+      }))
+    },
+    requestSave() { this.savedSnapshots.push(structuredClone(this.getData())) },
     selectOnly(node) {
       assert.ok(this.nodes.includes(node), 'Only a real node in this Canvas may be selected')
       this.selection = new Set([node])
     },
     deselectAll() { this.selection.clear() },
+    deleteSelection() {
+      this.deletions++
+      for (const node of this.selection) {
+        const index = this.nodes.indexOf(node)
+        if (index >= 0) this.nodes.splice(index, 1)
+        node.destroyed = true
+      }
+      this.selection.clear()
+    },
     zoomToSelection() { this.zooms++ },
     getViewportBBox() { return { minX: 0, minY: 0, maxX: 400, maxY: 400 } },
     getViewportNodes() { return this.nodes },
@@ -73,6 +111,7 @@ function createHarness(initialCanvas = null, savedSettings = null) {
   const listeners = new Map()
   const readyCallbacks = []
   const keys = new Set()
+  const modals = []
   const viewFor = canvas => ({ getViewType: () => canvas ? 'canvas' : 'markdown', canvas })
   const workspace = {
     activeLeaf: { view: viewFor(initialCanvas) },
@@ -89,6 +128,7 @@ function createHarness(initialCanvas = null, savedSettings = null) {
   const app = {
     workspace,
     scope: {
+      get keys() { return [...keys] },
       register(modifiers, key, callback) {
         const handler = { modifiers, key, callback }
         keys.add(handler)
@@ -98,7 +138,7 @@ function createHarness(initialCanvas = null, savedSettings = null) {
     },
   }
   class Plugin {
-    constructor(app) { this.app = app; this.events = []; this.commands = [] }
+    constructor(app, manifest) { this.app = app; this.manifest = manifest; this.events = []; this.commands = [] }
     loadData() { return Promise.resolve(savedSettings) }
     saveData(value) { this.saved = value; return Promise.resolve() }
     addSettingTab() {}
@@ -113,7 +153,27 @@ function createHarness(initialCanvas = null, savedSettings = null) {
   class PluginSettingTab {
     constructor(app, plugin) { this.app = app; this.plugin = plugin }
   }
-  const obsidian = { Plugin, PluginSettingTab, Notice: class {}, Setting: class {} }
+  class Modal {
+    constructor(app) {
+      this.app = app
+      this.titleEl = { setText: text => { this.title = text } }
+      this.contentEl = {
+        children: [],
+        createEl(tag, options = {}) {
+          const element = {
+            tag, ...options, style: {}, attributes: {},
+            setAttribute(name, value) { this.attributes[name] = value },
+            focus() { this.focused = true },
+            select() { this.selected = true },
+          }
+          this.children.push(element)
+          return element
+        },
+      }
+    }
+    open() { this.opened = true; modals.push(this); this.app.onModalOpen?.() }
+  }
+  const obsidian = { Plugin, PluginSettingTab, Modal, apiVersion: '1.15.1', Notice: class {}, Setting: class {} }
   const module = { exports: {} }
   const context = {
     module, exports: module.exports, console,
@@ -134,7 +194,7 @@ function createHarness(initialCanvas = null, savedSettings = null) {
   const plugin = new module.exports.default(app, { id: 'lovely-mindmap' })
 
   return {
-    plugin, app, keys, timers, listeners,
+    plugin, app, keys, timers, listeners, modals,
     activate(canvas) {
       workspace.activeLeaf = { view: viewFor(canvas) }
       workspace.emit('active-leaf-change')
@@ -149,7 +209,7 @@ function createHarness(initialCanvas = null, savedSettings = null) {
         callbacks.forEach(timer => timer.callback())
       }
     },
-    press(key, { modifiers = [], target = null, nativeDefault = () => {}, ...eventState } = {}) {
+    press(key, { modifiers = [], target = plugin.canvas?.wrapperEl ?? null, nativeDefault = () => {}, ...eventState } = {}) {
       const handler = [...keys].find(handler => handler.key === key &&
         handler.modifiers.join('+') === modifiers.join('+'))
       assert.ok(handler, `Expected a registered ${key} shortcut`)
@@ -175,13 +235,13 @@ test('switches to the active Canvas without duplicate handlers or polling', asyn
   const h = createHarness(a)
   await h.plugin.onload()
   assert.equal(h.plugin.canvas, a)
-  assert.equal(h.keys.size, 8)
+  assert.equal(h.keys.size, 10)
 
   for (let index = 0; index < 10; index++) {
     h.activate(index % 2 ? a : b)
     h.app.workspace.emit('layout-change')
-    assert.equal(h.keys.size, 8)
-    assert.equal(h.plugin.keymap.hotkeys.length, 8)
+    assert.equal(h.keys.size, 10)
+    assert.equal(h.plugin.keymap.hotkeys.length, 10)
   }
   h.activate(b)
   h.press('Tab')
@@ -189,7 +249,7 @@ test('switches to the active Canvas without duplicate handlers or polling', asyn
   assert.equal(a.created.length, 0)
   assert.equal(b.created.length, 1)
   assert.equal(b.imported[0].customMetadata.retained, true)
-  assert.equal(h.plugin.commands.length, 1)
+  assert.equal(h.plugin.commands.length, 2)
   assert.equal(h.timers.size, 0)
 })
 
@@ -283,6 +343,7 @@ test('command availability checks never mutate node editing or focus', async () 
   assert.equal(command.checkCallback(false), true)
   assert.equal(node.blurs, 1)
   assert.equal(node.isEditing, false)
+  assert.equal(a.wrapperEl.focusCalls, 1, 'Leaving the editor returns DOM focus to Canvas')
   h.activate(null)
   assert.equal(command.checkCallback(true), false)
 })
@@ -323,7 +384,7 @@ test('layout events initialize a Canvas that was not ready at activation', async
   view.canvas = canvas
   h.app.workspace.emit('layout-change')
   assert.equal(h.plugin.canvas, canvas)
-  assert.equal(h.keys.size, 8)
+  assert.equal(h.keys.size, 10)
 })
 
 test('partial or malformed saved settings retain safe hotkey and numeric defaults', async () => {
@@ -338,9 +399,9 @@ test('partial or malformed saved settings retain safe hotkey and numeric default
   assert.equal(h.plugin.setting.ROW_GAP, 20)
   assert.equal(h.plugin.setting.EPSILON, 1)
   assert.equal(h.plugin.setting.MACRO_TASK_DELAY, 50)
-  assert.equal(h.keys.size, 8)
+  assert.equal(h.keys.size, 10)
   h.plugin.keymap.registerAll()
-  assert.equal(h.keys.size, 8)
+  assert.equal(h.keys.size, 10)
 })
 
 test('disabling during asynchronous settings load prevents later activation', async () => {
@@ -413,20 +474,21 @@ test('unavailable Canvas shortcuts leave native handling alone', async () => {
   assert.equal(h.timers.size, 0)
 })
 
-test('Tab, Enter and F preserve native input while a card is being edited', async () => {
+test('Canvas shortcuts preserve native input while a card is being edited', async () => {
   const canvas = makeCanvas('A')
   canvas.nodes[0].isEditing = true
   const h = createHarness(canvas)
   await h.plugin.onload()
   const nativeKeys = []
-  for (const key of ['Tab', 'Enter', 'F']) {
+  for (const key of ['Tab', 'Enter', 'F', 'Backspace', 'Delete']) {
     const { result, event } = h.press(key, { nativeDefault() { nativeKeys.push(key) } })
     assert.equal(result, undefined)
     assert.equal(event.defaultPrevented, false)
   }
-  assert.deepEqual(nativeKeys, ['Tab', 'Enter', 'F'])
+  assert.deepEqual(nativeKeys, ['Tab', 'Enter', 'F', 'Backspace', 'Delete'])
   assert.equal(h.timers.size, 0)
   assert.equal(canvas.created.length, 0)
+  assert.equal(canvas.deletions, 0)
 })
 
 test('editable fields, search and toolbar controls retain their keyboard behavior', async () => {
@@ -441,20 +503,26 @@ test('editable fields, search and toolbar controls retain their keyboard behavio
     'input', 'textarea', 'select', 'button', 'a[href]',
     '[contenteditable]:not([contenteditable="false"])',
     '[role="searchbox"]', '[role="textbox"]', '[role="toolbar"]',
+    'iframe', 'webview', '.pdf-embed',
   ]
   for (const selector of selectors) {
     // Stub the standard DOM closest() result for each interactive ancestor,
     // including descendants such as the icon inside a toolbar button.
-    const target = { closest: query => query.split(',').some(part => part.trim() === selector) ? target : null }
+    const target = {
+      nodeType: 1,
+      canvasOwner: canvas.wrapperEl,
+      closest: query => query.split(',').some(part => part.trim() === selector) ? target : null,
+    }
     const nativeKeys = []
-    for (const key of ['Tab', 'Enter', 'F']) {
+    for (const key of ['Tab', 'Enter', 'F', 'Backspace', 'Delete']) {
       const { result } = h.press(key, { target, nativeDefault() { nativeKeys.push(key) } })
       assert.equal(result, undefined, `${selector} must retain ${key}`)
     }
-    assert.deepEqual(nativeKeys, ['Tab', 'Enter', 'F'])
+    assert.deepEqual(nativeKeys, ['Tab', 'Enter', 'F', 'Backspace', 'Delete'])
   }
   assert.equal(h.timers.size, 0)
   assert.equal(canvas.created.length, 0)
+  assert.equal(canvas.deletions, 0)
   assert.equal(child.edits, 0)
 })
 
@@ -462,17 +530,20 @@ test('composed editable targets, IME composition and handled events are not inte
   const canvas = makeCanvas('A')
   const h = createHarness(canvas)
   await h.plugin.onload()
-  const editor = { isContentEditable: true, closest: () => null }
-  const host = { closest: () => null }
+  const editor = { nodeType: 1, isContentEditable: true, closest: () => null }
+  const host = { nodeType: 1, canvasOwner: canvas.wrapperEl, closest: () => null }
   const eventStates = [
     { target: host, composedPath: () => [editor, host] },
     { isComposing: true },
     { defaultPrevented: true },
   ]
   for (const eventState of eventStates) {
-    assert.equal(h.press('Tab', eventState).result, undefined)
+    for (const key of ['Tab', 'Backspace', 'Delete']) {
+      assert.equal(h.press(key, eventState).result, undefined)
+    }
   }
   assert.equal(h.timers.size, 0)
+  assert.equal(canvas.deletions, 0)
 })
 
 test('F and directional navigation consume only the actions they perform', async () => {
@@ -489,7 +560,7 @@ test('F and directional navigation consume only the actions they perform', async
   assert.equal(h.press('F').result, undefined, 'F remains ordinary input while editing')
 })
 
-test('read-only Canvas rejects creating/editing and rechecks queued mutations', async () => {
+test('read-only Canvas rejects creating/editing/deleting and rechecks queued mutations', async () => {
   const canvas = makeCanvas('A')
   const child = makeNode('child', 300, 0)
   canvas.nodes.push(child)
@@ -498,10 +569,11 @@ test('read-only Canvas rejects creating/editing and rechecks queued mutations', 
   canvas.readonly = true
   const h = createHarness(canvas)
   await h.plugin.onload()
-  for (const key of ['Tab', 'Enter', 'F']) {
+  for (const key of ['Tab', 'Enter', 'F', 'Backspace', 'Delete']) {
     assert.equal(h.press(key).result, undefined)
   }
   assert.equal(h.timers.size, 0)
+  assert.equal(canvas.deletions, 0)
   canvas.readonly = false
   assert.equal(h.press('Tab').result, false)
   canvas.readonly = true
@@ -512,4 +584,305 @@ test('read-only Canvas rejects creating/editing and rechecks queued mutations', 
   canvas.readonly = true
   h.flush()
   assert.equal(child.edits, 0)
+})
+
+test('Backspace and Delete remove a selected card through native Canvas deletion', async () => {
+  for (const key of ['Backspace', 'Delete']) {
+    const canvas = makeCanvas('A')
+    const node = canvas.nodes[0]
+    const file = { path: 'Keep this note.md' }
+    node.file = file
+    node.isFocused = false
+    const h = createHarness(canvas)
+    h.app.vault = {
+      delete() { assert.fail('Deleting a Canvas card must not delete its vault file') },
+      trash() { assert.fail('Deleting a Canvas card must not trash its vault file') },
+    }
+    await h.plugin.onload()
+    let nativeActions = 0
+    const { result, event } = h.press(key, { nativeDefault() { nativeActions++ } })
+    assert.equal(result, false, 'Accepted deletion must consume the key synchronously')
+    assert.equal(event.defaultPrevented, true)
+    assert.equal(nativeActions, 0)
+    assert.equal(canvas.deletions, 1)
+    assert.equal(canvas.nodes.length, 0)
+    assert.equal(canvas.selection.size, 0)
+    assert.equal(node.file, file)
+    assert.equal(h.timers.size, 0)
+  }
+})
+
+test('deletion preserves native behavior without a single live card or native delete API', async () => {
+  const canvas = makeCanvas('A')
+  const node = canvas.nodes[0]
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  let nativeActions = 0
+  const nativeDefault = () => { nativeActions++ }
+  const edge = { id: 'edge', from: { node }, to: { node } }
+  for (const selection of [new Set(), new Set([edge]), new Set([node, makeNode('other')])]) {
+    canvas.selection = selection
+    for (const key of ['Backspace', 'Delete']) {
+      assert.equal(h.press(key, { nativeDefault }).result, undefined)
+    }
+  }
+  canvas.selection = new Set([node])
+  node.destroyed = true
+  assert.equal(h.press('Backspace', { nativeDefault }).result, undefined)
+  node.destroyed = false
+  delete canvas.deleteSelection
+  assert.equal(h.press('Delete', { nativeDefault }).result, undefined)
+  assert.equal(nativeActions, 8)
+  assert.equal(canvas.deletions, 0)
+})
+
+test('deleting a card prevents its queued child creation from running', async () => {
+  for (const key of ['Backspace', 'Delete']) {
+    const canvas = makeCanvas('A')
+    const other = makeNode('other')
+    canvas.nodes.push(other)
+    const h = createHarness(canvas)
+    await h.plugin.onload()
+    assert.equal(h.press('Tab').result, false)
+    assert.equal(h.timers.size, 1)
+    assert.equal(h.press(key).result, false)
+    canvas.selectOnly(other)
+    h.flush()
+    assert.equal(canvas.created.length, 0)
+    assert.equal(canvas.imported.length, 0)
+    assert.equal(canvas.deletions, 1)
+    assert.equal(h.timers.size, 0)
+  }
+})
+
+test('diagnostics capture shortcut state before the modal without mutating or leaking note data', async () => {
+  const canvas = makeCanvas('PRIVATE_CANVAS_NAME')
+  const node = canvas.nodes[0]
+  Object.assign(node, {
+    id: 'PRIVATE_NODE_ID', text: 'PRIVATE_NOTE_TEXT',
+    file: { path: 'PRIVATE_NOTE_PATH.md', basename: 'PRIVATE_NOTE_TITLE' },
+    isEditing: true,
+  })
+  canvas.readonly = false
+  canvas.getData = () => { assert.fail('Diagnostics must not request Canvas content') }
+  const editor = { isContentEditable: true, closest: () => null }
+  const dialog = { closest: selector => selector.includes('.modal-container') ? dialog : null }
+  const ownerDocument = { activeElement: editor }
+  canvas.wrapperEl = { ownerDocument, contains: element => element === editor }
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  h.app.workspace.activeLeaf.view.containerEl = { ownerDocument }
+  h.plugin.manifest.version = 'manifest-only-version'
+  h.plugin.setting.unrelatedSecret = 'PRIVATE_SETTING'
+  h.app.scope.register([], 'Tab', () => 'PRIVATE_CALLBACK_SOURCE')
+  h.app.scope.register(null, null, () => {})
+  h.app.commands = { commands: { 'lovely-mindmap:blurNode': h.plugin.commands[0] } }
+  h.app.hotkeyManager = {
+    getHotkeys(id) { assert.equal(id, 'lovely-mindmap:blurNode'); return [] },
+    getDefaultHotkeys(id) {
+      assert.equal(id, 'lovely-mindmap:blurNode')
+      return [{ modifiers: ['Mod'], key: 'Escape' }]
+    },
+    unrelatedSecret: 'PRIVATE_HOTKEY_SETTINGS',
+  }
+  h.app.onModalOpen = () => { ownerDocument.activeElement = dialog }
+  const selection = canvas.selection
+  const registeredKeys = [...h.keys]
+  const command = h.plugin.commands.find(command => command.id === 'show-shortcut-diagnostics')
+  assert.equal(command.checkCallback, undefined, 'Diagnostics must always be available while loaded')
+  command.callback()
+  const modal = h.modals[0]
+  const report = modal.contentEl.children.find(element => element.tag === 'textarea')
+  const snapshot = JSON.parse(report.value)
+  assert.equal(modal.opened, true)
+  assert.equal(report.readOnly, true)
+  assert.equal(report.selected, true)
+  assert.match(snapshot.codeBuild, /^\d+\.\d+\.\d+$/)
+  assert.equal(snapshot.manifestVersion, 'manifest-only-version')
+  assert.equal(snapshot.obsidianApiVersion, '1.15.1')
+  assert.equal(snapshot.activeViewType, 'canvas')
+  assert.equal(snapshot.focusArea, 'editor', 'Snapshot must precede modal focus changes')
+  assert.equal(ownerDocument.activeElement, dialog)
+  assert.deepEqual(snapshot.canvas, {
+    bound: true, active: true, readonly: false, selectionCount: 1, editingCount: 1, focusedCount: 1,
+  })
+  assert.deepEqual(snapshot.matchingGlobalPlainTabHandlers, [
+    { owner: 'lovely-mindmap', key: 'Tab', modifiers: 'none' },
+    { owner: 'other', key: 'Tab', modifiers: 'none' },
+    { owner: 'other', key: 'any', modifiers: 'any' },
+  ])
+  assert.equal(snapshot.registeredHandlerCount, 10)
+  assert.equal(snapshot.configuredHotkeys.CreateChild, 'Tab')
+  assert.deepEqual(snapshot.blurNodeCommand, {
+    registered: true,
+    defaultHotkeys: [{ modifiers: ['Mod'], key: 'Escape' }],
+    customOverridePresent: true,
+    customHotkeys: [],
+  })
+  assert.doesNotMatch(report.value, /PRIVATE_/)
+  assert.equal(canvas.selection, selection)
+  assert.equal(node.isEditing, true)
+  assert.equal(node.edits + node.blurs, 0)
+  assert.equal(canvas.created.length + canvas.imported.length + canvas.deletions, 0)
+  assert.deepEqual([...h.keys], registeredKeys)
+  assert.equal(h.timers.size, 0)
+})
+
+test('diagnostics remain available outside Canvas and tolerate unavailable private host APIs', async () => {
+  const h = createHarness(null)
+  await h.plugin.onload()
+  const command = h.plugin.commands.find(command => command.id === 'show-shortcut-diagnostics')
+  assert.equal(command.checkCallback, undefined)
+  assert.doesNotThrow(() => command.callback())
+  const report = h.modals[0].contentEl.children.find(element => element.tag === 'textarea')
+  const snapshot = JSON.parse(report.value)
+  assert.equal(snapshot.activeViewType, 'markdown')
+  assert.equal(snapshot.canvas.bound, false)
+  assert.equal(snapshot.canvas.active, false)
+  assert.equal(snapshot.canvas.selectionCount, 0)
+  assert.equal(snapshot.registeredHandlerCount, 0)
+  assert.equal(snapshot.blurNodeCommand.registered, null)
+  assert.equal(snapshot.blurNodeCommand.customOverridePresent, null)
+  assert.equal(h.keys.size, 0)
+  assert.equal(h.timers.size, 0)
+})
+
+test('a sidebar or document body cannot change cards in an otherwise active Canvas', async () => {
+  const canvas = makeCanvas('A')
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  const sidebar = { nodeType: 1, closest: () => null }
+  const body = { nodeType: 1, closest: () => null }
+  let nativeActions = 0
+  for (const target of [sidebar, body, null]) {
+    for (const key of ['Tab', 'F', 'Backspace', 'Delete']) {
+      const { result, event } = h.press(key, { target, nativeDefault() { nativeActions++ } })
+      assert.equal(result, undefined)
+      assert.equal(event.defaultPrevented, false)
+    }
+  }
+  assert.equal(nativeActions, 12)
+  assert.equal(h.timers.size, 0)
+  assert.equal(canvas.created.length, 0)
+  assert.equal(canvas.deletions, 0)
+  assert.equal(canvas.nodes[0].edits, 0)
+})
+
+test('embedded iframe key events preserve native handling, including noneditable viewers', async () => {
+  const canvas = makeCanvas('A')
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  const iframe = { nodeType: 1, canvasOwner: canvas.wrapperEl }
+  const frameDocument = { defaultView: { frameElement: iframe } }
+  const frameBody = { nodeType: 1, ownerDocument: frameDocument, closest: () => null }
+  const frameEditor = { ...frameBody, isContentEditable: true }
+  for (const target of [frameBody, frameEditor]) {
+    for (const key of ['Tab', 'Enter', 'F', 'Backspace', 'Delete']) {
+      assert.equal(h.press(key, { target, composedPath: () => [{}] }).result, undefined)
+    }
+  }
+  assert.equal(h.timers.size, 0)
+  assert.equal(canvas.deletions, 0)
+})
+
+test('interactive event targets are checked even when the composed path omits them', async () => {
+  const canvas = makeCanvas('A')
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  const target = {
+    nodeType: 1,
+    canvasOwner: canvas.wrapperEl,
+    isContentEditable: true,
+    closest: () => null,
+  }
+  for (const key of ['Tab', 'Backspace', 'Delete']) {
+    assert.equal(h.press(key, { target, composedPath: () => [{}] }).result, undefined)
+  }
+  assert.equal(h.timers.size, 0)
+  assert.equal(canvas.deletions, 0)
+})
+
+test('Delete and Backspace remove a card when its floating toolbar button has focus', async () => {
+  for (const key of ['Backspace', 'Delete']) {
+    const canvas = makeCanvas('A')
+    const h = createHarness(canvas)
+    await h.plugin.onload()
+    const button = {
+      nodeType: 1,
+      canvasOwner: canvas.wrapperEl,
+      canvasMenuOwner: canvas.menu.menuEl,
+      closest(query) {
+        return query === '.canvas-menu button' || query.split(',').some(part => part.trim() === 'button')
+          ? this : null
+      },
+    }
+    const toolbar = { nodeType: 1, canvasOwner: canvas.wrapperEl, closest: query => query.includes('[role="toolbar"]') ? toolbar : null }
+    const eventState = { target: button, composedPath: () => [button, toolbar, canvas.wrapperEl] }
+    assert.equal(h.press('Tab', eventState).result, undefined, 'Toolbar Tab navigation stays native')
+    assert.equal(h.press('Enter', eventState).result, undefined, 'Toolbar Enter activation stays native')
+    assert.equal(h.press(key, eventState).result, false)
+    assert.equal(canvas.deletions, 1)
+    assert.equal(canvas.wrapperEl.focusCalls, 1, 'Deletion returns focus to Canvas after the toolbar disappears')
+    assert.equal(h.timers.size, 0)
+  }
+})
+
+test('the toolbar deletion exception never intercepts an editable descendant', async () => {
+  const canvas = makeCanvas('A')
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  const target = {
+    nodeType: 1,
+    canvasOwner: canvas.wrapperEl,
+    canvasMenuOwner: canvas.menu.menuEl,
+    isContentEditable: true,
+    closest(query) { return query === '.canvas-menu button' ? this : null },
+  }
+  for (const key of ['Backspace', 'Delete']) {
+    assert.equal(h.press(key, { target }).result, undefined)
+  }
+  assert.equal(canvas.deletions, 0)
+})
+
+test('a toolbar-like button in card content does not gain permission to delete the card', async () => {
+  const canvas = makeCanvas('A')
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  const target = {
+    nodeType: 1,
+    canvasOwner: canvas.wrapperEl,
+    closest(query) {
+      return query === '.canvas-menu button' || query.split(',').some(part => part.trim() === 'button')
+        ? this : null
+    },
+  }
+  for (const key of ['Backspace', 'Delete']) {
+    assert.equal(h.press(key, { target }).result, undefined)
+  }
+  assert.equal(canvas.deletions, 0)
+})
+
+test('child and sibling creation save a complete card, edge and layout in one history snapshot', async () => {
+  for (const [key, modifiers] of [['Tab', []], ['Enter', []], ['Enter', ['Shift']]]) {
+    const canvas = makeCanvas('A')
+    const root = canvas.nodes[0]
+    const existing = makeNode('existing-child', 300, 0)
+    canvas.nodes.push(existing)
+    canvas.edges.push({ id: 'existing-edge', from: { node: root, side: 'right' }, to: { node: existing, side: 'left' } })
+    canvas.selection = new Set([key === 'Tab' ? root : existing])
+    const h = createHarness(canvas)
+    await h.plugin.onload()
+    assert.equal(h.press(key, { modifiers }).result, false)
+    h.flush()
+
+    assert.equal(canvas.savedSnapshots.length, 1, 'No incomplete intermediate save or history entry')
+    const saved = canvas.savedSnapshots[0]
+    assert.deepEqual(saved, structuredClone(canvas.getData()), 'The saved state must include the final in-memory layout and edges')
+    assert.equal(saved.nodes.length, 3)
+    assert.equal(saved.edges.length, 2)
+    const created = canvas.nodes[2]
+    assert.ok(saved.edges.some(edge => edge.fromNode === root.id && edge.toNode === created.id))
+    assert.notEqual(existing.y, 0, 'This case must exercise relayout of an existing card')
+    assert.equal(saved.customMetadata.retained, true)
+  }
 })

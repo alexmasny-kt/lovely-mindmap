@@ -1,6 +1,7 @@
 import { App, Plugin, PluginManifest, WorkspaceLeaf } from 'obsidian'
 import { Keymap, Layout, Node, Setting, View } from './module'
 import { normalizeSettings, PluginSettings } from './module/setting'
+import { showShortcutDiagnostics } from './module/diagnostics'
 
 
 export default class LovelyMindmap extends Plugin{
@@ -81,6 +82,12 @@ export default class LovelyMindmap extends Plugin{
         if (available && !checking) this.keymap.blurNode()
         return available
       },
+    })
+
+    this.addCommand({
+      id: 'show-shortcut-diagnostics',
+      name: 'Show shortcut diagnostics',
+      callback: () => showShortcutDiagnostics(this),
     })
 
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.syncActiveCanvas()))

@@ -7,10 +7,15 @@ import { convertHotkey2Array, debounce } from '../tool'
 // Actions report acceptance synchronously, including actions that queue an edit.
 type ShortcutAction = (event: KeyboardEvent, context: KeymapContext) => boolean
 
-const INTERACTIVE_TARGETS = [
-  'input', 'textarea', 'select', 'button', 'a[href]',
+const INPUT_TARGETS = [
+  'input', 'textarea', 'select',
   '[contenteditable]:not([contenteditable="false"])',
   '[role="textbox"]', '[role="searchbox"]', '[role="combobox"]',
+  'iframe', 'webview', '.pdf-embed',
+].join(', ')
+
+const INTERACTIVE_TARGETS = [
+  INPUT_TARGETS, 'button', 'a[href]',
   '[role="button"]', '[role="toolbar"]', '[role="menuitem"]',
 ].join(', ')
 
@@ -121,24 +126,53 @@ class Keymap {
     return false
   }
 
-  private isInteractiveTarget(event: KeyboardEvent): boolean {
+  private isInteractiveTarget(event: KeyboardEvent, allowCanvasMenuButton = false): boolean {
     // composedPath also covers an editable/control inside a shadow root. Avoid
     // instanceof checks so shortcuts behave consistently in pop-out windows.
-    const targets = typeof event.composedPath === 'function' ? event.composedPath() : [event.target]
+    // Canvas can relay an iframe event with its original target but a path that
+    // contains only the outer window, so always inspect the target as well.
+    const targets = [event.target, ...(typeof event.composedPath === 'function' ? event.composedPath() : [])]
+    const elements = targets.filter((target): target is HTMLElement =>
+      !!target && typeof (target as HTMLElement).closest === 'function')
+
+    // Delete still removes the selected card when focus is on its floating
+    // toolbar (for example the Remove button). Text fields and viewers always
+    // keep their native behavior, including controls nested in a toolbar.
+    const menu = this.main.canvas?.menu?.menuEl as HTMLElement | undefined
+    const isCanvasMenuButton = allowCanvasMenuButton && !!menu && elements.some(element => {
+      const button = element.closest('.canvas-menu button')
+      return !!button && menu.contains(button)
+    })
+    if (isCanvasMenuButton &&
+      !elements.some(element => element.isContentEditable || element.closest(INPUT_TARGETS))) return false
+
+    return elements.some(element => element.isContentEditable || !!element.closest(INTERACTIVE_TARGETS))
+  }
+
+  private isCanvasEvent(event: KeyboardEvent): boolean {
+    const wrapper = this.main.canvas?.wrapperEl as HTMLElement | undefined
+    if (!wrapper) return false
+
+    // An active Canvas leaf can retain its selection while a sidebar has DOM
+    // focus. Only navigation events from this Canvas may change its cards.
+    // Embedded frames keep their own keyboard behavior; the separate Blur node
+    // command still handles Cmd/Ctrl+Escape from Canvas's editor iframe.
+    const targets = [event.target, ...(typeof event.composedPath === 'function' ? event.composedPath() : [])]
     return targets.some(target => {
-      const element = target as HTMLElement | null
-      return !!element && typeof element.closest === 'function' &&
-        (element.isContentEditable || !!element.closest(INTERACTIVE_TARGETS))
+      const node = target as globalThis.Node | null
+      return !!node && typeof node.nodeType === 'number' && wrapper.contains(node)
     })
   }
 
   register(
     modifiers: Modifier[],
     key: string | null,
-    func: ShortcutAction
+    func: ShortcutAction,
+    options: { allowCanvasMenuButton?: boolean } = {}
   ): KeymapEventHandler {
     return this.main.app.scope.register(modifiers, key, (event, context) => {
-      if (!this.main.isCanvasActive() || event.defaultPrevented || event.isComposing || this.isInteractiveTarget(event)) return
+      if (!this.main.isCanvasActive() || event.defaultPrevented || event.isComposing ||
+        !this.isCanvasEvent(event) || this.isInteractiveTarget(event, options.allowCanvasMenuButton)) return
 
       // Obsidian's Scope cancels native keyboard handling only for a synchronous
       // false result. In particular, Tab must not move DOM focus before a queued
@@ -178,6 +212,8 @@ class Keymap {
     registerHotkey('ArrowRight', this.nodeNavigation);
     registerHotkey('ArrowUp', this.nodeNavigation);
     registerHotkey('ArrowDown', this.nodeNavigation);
+    this.hotkeys.push(this.register([], 'Backspace', this.node.deleteSelectedNode, { allowCanvasMenuButton: true }));
+    this.hotkeys.push(this.register([], 'Delete', this.node.deleteSelectedNode, { allowCanvasMenuButton: true }));
   }
 
   unregisterAll() {

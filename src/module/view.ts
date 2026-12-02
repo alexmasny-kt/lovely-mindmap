@@ -35,7 +35,15 @@ class View {
   }
 
   useTouch() {
-    if (this.main.isCanvasActive()) this.main.canvas.deselectAll()
+    if (!this.main.isCanvasActive()) return
+    this.main.canvas.deselectAll()
+    this.focusCanvas()
+  }
+
+  focusCanvas() {
+    if (!this.main.isCanvasActive()) return
+    const wrapper = this.main.canvas?.wrapperEl as HTMLElement | undefined
+    wrapper?.focus({ preventScroll: true })
   }
 
   useCreation(node: M.Node): boolean {
@@ -57,6 +65,9 @@ class View {
     selection.blur()
     // magic: blur will lose selection style
     selection.focus()
+    // Closing Canvas's editor iframe otherwise leaves DOM focus on document.body.
+    // Return it to the Canvas so the next navigation key has an explicit owner.
+    this.focusCanvas()
   }
 
   touch2Navigation(): boolean {
