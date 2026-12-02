@@ -1,27 +1,36 @@
 {
 	"name": "lovely-mindmap",
-	"version": "1.0.1",
+	"version": "1.0.5",
 	"description": "Build your own knowledge graph with smiles :-)",
 	"main": "main.js",
+	"private": true,
+	"engines": {
+		"node": ">=24.0.0"
+	},
+	"packageManager": "npm@11.19.1",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
-		"build": "node esbuild.config.mjs production",
+		"build": "npm run typecheck && node esbuild.config.mjs production",
+		"typecheck": "tsc --noEmit",
+		"lint": "eslint src tests --max-warnings=0",
+		"test": "node --test tests/*.test.mjs",
 		"version": "node version-bump.mjs && git add manifest.json versions.json"
 	},
 	"keywords": [],
 	"author": "",
 	"license": "MIT",
 	"devDependencies": {
-		"@types/node": "^16.11.6",
-		"@typescript-eslint/eslint-plugin": "5.29.0",
-		"@typescript-eslint/parser": "5.29.0",
-		"builtin-modules": "3.3.0",
-		"esbuild": "0.17.3",
-		"obsidian": "latest",
-		"tslib": "2.4.0",
-		"typescript": "4.7.4"
+		"@eslint/js": "10.0.1",
+		"@types/node": "24.19.4",
+		"esbuild": "0.28.2",
+		"eslint": "10.16.0",
+		"globals": "17.15.0",
+		"obsidian": "1.14.4",
+		"tslib": "2.9.1",
+		"typescript": "6.0.3",
+		"typescript-eslint": "8.74.0"
 	},
 	"dependencies": {
-		"autobind-decorator": "^2.4.0"
+		"autobind-decorator": "2.4.0"
 	}
 }

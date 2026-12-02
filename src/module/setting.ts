@@ -2,7 +2,7 @@ import { Notice, Setting as ObsidianSetting, PluginSettingTab } from 'obsidian';
 import LovelyMindmap from '../main';
 import { convertHotkey2Array } from '../tool';
 
-interface PluginSettings {
+export interface PluginSettings {
   autoFocus: boolean;
   hotkeys: {
     Focus: string
@@ -40,17 +40,43 @@ const DEFAULT_SETTINGS: PluginSettings = {
   MACRO_TASK_DELAY: 50,
 };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Old and partially edited settings keep a complete, validated hotkey map. */
+export function normalizeSettings(value: unknown): PluginSettings {
+  const settings = { ...DEFAULT_SETTINGS, hotkeys: { ...DEFAULT_SETTINGS.hotkeys } }
+  if (!isRecord(value)) return settings
+
+  if (typeof value.autoFocus === 'boolean') settings.autoFocus = value.autoFocus
+  if (isRecord(value.hotkeys)) {
+    for (const action of Object.keys(settings.hotkeys) as M.NodeActionName[]) {
+      const hotkey = value.hotkeys[action]
+      if (typeof hotkey !== 'string') continue
+      try {
+        convertHotkey2Array(hotkey)
+        settings.hotkeys[action] = hotkey
+      } catch {
+        // A malformed saved hotkey must not prevent the plugin from loading.
+      }
+    }
+  }
+
+  const numericKeys = ['ROW_GAP', 'COLUMN_GAP', 'EPSILON', 'OFFSET_WEIGHT', 'MACRO_TASK_DELAY'] as const
+  for (const key of numericKeys) {
+    const candidate = value[key]
+    if (typeof candidate !== 'number' || !Number.isFinite(candidate) || candidate < 0) continue
+    if ((key === 'EPSILON' || key === 'OFFSET_WEIGHT') && candidate === 0) continue
+    if (key === 'MACRO_TASK_DELAY' && candidate > 60000) continue
+    settings[key] = candidate
+  }
+  return settings
+}
+
 
 class Setting extends PluginSettingTab {
   main: LovelyMindmap
-
-  autoFocus: boolean
-  hotkeys: PluginSettings['hotkeys']
-  ROW_GAP: number
-  COLUMN_GAP: number
-  EPSILON: number
-  OFFSET_WEIGHT: number
-  MACRO_TASK_DELAY: number
 
   constructor(main: LovelyMindmap) {
     super(main.app, main)
@@ -118,7 +144,7 @@ class Setting extends PluginSettingTab {
             new Notice('Save successfully!')
 
           } catch (error) {
-            new Notice(error.message)
+            new Notice(error instanceof Error ? error.message : String(error))
           }
         })
       )
@@ -158,7 +184,7 @@ class Setting extends PluginSettingTab {
             new Notice('Save successfully!')
 
           } catch (error) {
-            new Notice(error.message)
+            new Notice(error instanceof Error ? error.message : String(error))
           }
         })
       )
@@ -198,15 +224,12 @@ class Setting extends PluginSettingTab {
             new Notice('Save successfully!')
 
           } catch (error) {
-            new Notice(error.message)
+            new Notice(error instanceof Error ? error.message : String(error))
           }
         })
       )
   }
 
-  async loadSettings() {
-    this.main.setting = { ...DEFAULT_SETTINGS, ...await this.main.loadData() }
-  }
 }
 
 export { Setting };

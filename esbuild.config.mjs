@@ -1,6 +1,6 @@
 import esbuild from "esbuild";
 import process from "process";
-import builtins from "builtin-modules";
+import { builtinModules } from "node:module";
 
 const banner =
 `/*
@@ -10,6 +10,9 @@ if you want to view the source, please visit the github repository of this plugi
 `;
 
 const prod = (process.argv[2] === "production");
+const builtins = builtinModules.flatMap(name =>
+	name.startsWith("node:") ? [name] : [name, `node:${name}`]
+);
 
 const context = await esbuild.context({
 	banner: {
@@ -42,7 +45,7 @@ const context = await esbuild.context({
 
 if (prod) {
 	await context.rebuild();
-	process.exit(0);
+	await context.dispose();
 } else {
 	await context.watch();
 }

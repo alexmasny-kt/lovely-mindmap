@@ -44,7 +44,11 @@ declare namespace M {
     isAttached: boolean
     isFocused: boolean
     rect: Rect
-    [key: string]: any
+    startEditing(): void
+    blur(): void
+    focus(): void
+    moveTo(position: { x: number, y: number }): void
+    [key: string]: unknown
   }
 
   type Sign = 'none' | 'arrow'
@@ -74,7 +78,7 @@ declare namespace M {
     toLineEnd: { el: HTMLOrSVGElement, type: 'arrow' }
     unknownData: unknown
     isAttached: boolean
-    [key: string]: any
+    [key: string]: unknown
   }
 
   type NodeActionName = 'Focus' | 'CreateBeforeSib' | 'CreateAfterSib' | 'CreateChild' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'

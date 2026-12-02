@@ -2,6 +2,53 @@
 
 Obsidian canvas plugin to build your own knowledge graph with smiles : )
 
+## Maintenance update 1.0.5
+
+This update fixes Canvas lifecycle and data-integrity problems in the original
+[Lovely-Mindmap](https://github.com/shaunhurryup/lovely-mindmap) plugin:
+
+- Commands target the active Canvas, including when several canvases are open.
+- Switching views or disabling the plugin removes its shortcuts and cancels pending edits.
+- Workspace events are registered with Obsidian's lifecycle; polling intervals are no longer needed.
+- Opening the command palette does not execute the command's availability check as an edit.
+- Empty canvases, missing selections, and root nodes without a parent are handled safely.
+- Partial or malformed saved settings fall back to valid defaults.
+- Canvas metadata is preserved when a new edge is added.
+
+Build dependencies are pinned in one npm lockfile. CI runs lint, regression tests,
+type checking, and the production build before preparing release assets. See
+[the security review](SECURITY_REVIEW.md) for the scope and limitations of the checks.
+
+### Build and verify
+
+Use Node.js 24 or newer and npm:
+
+```sh
+npm ci --ignore-scripts
+npm run lint
+npm test
+npm run build
+```
+
+The build produces `main.js`. Install that file together with `manifest.json`
+and `styles.css` in your vault's `.obsidian/plugins/lovely-mindmap/` directory,
+then reload Obsidian and enable the plugin. Preserve your existing `data.json`
+when replacing an installed copy. Back up the vault before replacing a plugin.
+
+If an older copy of Lovely-Mindmap was enabled during the current Obsidian
+session, fully restart Obsidian once after replacing it: the old version can leave
+workspace listeners and timers alive even after it is disabled.
+
+The plugin ID remains `lovely-mindmap`, so Obsidian's community-plugin update
+mechanism may still point to the original repository. Keep track of which build
+you install. This update adds no network requests or telemetry.
+
+The manifest now requires Obsidian 1.1.9 or later, a public release with Canvas.
+Use an up-to-date Obsidian installation. Canvas internals are not a stable public
+API; automated tests use a mocked host and do not replace testing inside Obsidian.
+
+---
+
 ![DEMO](./DEMO.gif)
 
 It is named mindmap, but not only mindmap.

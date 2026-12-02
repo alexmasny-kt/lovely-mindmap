@@ -1,27 +1,25 @@
 import { Modifier } from "obsidian"
+import type LovelyMindmap from '../main'
 
 
 function debounce(delay: number = 100): MethodDecorator {
-  let lastTime = 0
-  let timer: NodeJS.Timeout
+  // Keep each plugin/module instance independent. The plugin owns the timers
+  // so switching Canvas or disabling the plugin also cancels pending edits.
+  const pending = new WeakMap<object, () => void>()
 
-  return function (target: any, propertyKey: string, descriptor: PropertyDescriptor) {
+  return function (target: object, propertyKey: string | symbol, descriptor: PropertyDescriptor) {
     const originalMethod = descriptor.value
 
-    descriptor.value = function (...args: any[]) {
-      const now = Date.now()
-      clearTimeout(timer)
-
-      if ((now - lastTime) < delay) {
-        return
-      }
-
-      timer = setTimeout(() => {
-        originalMethod.apply(this, args)
-        lastTime = 0
+    descriptor.value = function (this: { main: LovelyMindmap }, ...args: unknown[]) {
+      pending.get(this)?.()
+      const selection = this.main.node.getSingleSelection()
+      const cancel = this.main.scheduleCanvasTask(() => {
+        pending.delete(this)
+        if (this.main.node.getSingleSelection() === selection) {
+          originalMethod.apply(this, args)
+        }
       }, delay)
-
-      lastTime = now
+      pending.set(this, cancel)
     }
 
     return descriptor
@@ -36,8 +34,8 @@ function calcDistance(a: M.Position, b: M.Position) {
   )
 }
 
-function findClosestNodeByBbox(pos: M.Position, nodes: M.Node[]): { node: M.Node, distance: number } {
-  return nodes.reduce((prev, cur, idx) => {
+function findClosestNodeByBbox(pos: M.Position, nodes: M.Node[]): { node: M.Node | null, distance: number } {
+  return nodes.reduce<{ node: M.Node | null, distance: number }>((prev, cur, idx) => {
     const a: M.Position = [cur.bbox.minX, cur.bbox.minY]
     const b: M.Position = [cur.bbox.maxX, cur.bbox.minY]
     const c: M.Position = [cur.bbox.minX, cur.bbox.maxY]
@@ -62,8 +60,8 @@ function findClosestNodeByBbox(pos: M.Position, nodes: M.Node[]): { node: M.Node
       : prev
 
   }, {
-    node: {} as any,
-    distance: 0,
+    node: null,
+    distance: Infinity,
   })
 }
 
@@ -113,8 +111,8 @@ const navigationKeys = ['tab', 'enter', 'arrowup', 'arrowdown', 'arrowleft', 'ar
  */
 function convertHotkey2Array(hotkey: string): [Modifier[], string] {
   const parts = hotkey.split('+');
-  let modifier: Modifier | null = null
-  let key: string | null = null
+  let modifier: Modifier
+  let key: string
 
   if (parts.length === 1) {
     key = parts[0].trim()

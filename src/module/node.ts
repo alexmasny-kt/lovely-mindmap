@@ -1,6 +1,5 @@
 import { uuid, debounce } from '../tool'
 import LovelyMindmap from '../main'
-import { KeymapContext } from 'obsidian'
 import autobind from 'autobind-decorator'
 
 
@@ -27,20 +26,21 @@ class Node {
   }
 
   getSelection(): Set<M.Node> {
-    return this.main.canvas.selection
+    return (this.main.isCanvasActive() ? this.main.canvas?.selection : null) ?? new Set()
   }
 
   getSingleSelection(): M.Node | null {
-    const selections = this.main.canvas.selection
+    const selections = this.getSelection()
 
     if (selections.size === 0 || selections.size > 1) {
       return null
     }
 
-    return selections.values().next().value
+    return selections.values().next().value ?? null
   }
 
-  getFromNodes(node: M.Node) {
+  getFromNodes(node: M.Node | null | undefined): M.Node[] {
+    if (!node || !this.main.isCanvasActive()) return []
     const fromNodeFilter = (edge: M.Edge) => edge.to.node.id === node.id
 
     return this.main.canvas
@@ -49,7 +49,8 @@ class Node {
       .map((edge: M.Edge) => edge.from.node)
   }
 
-  getToNodes(node: M.Node) {
+  getToNodes(node: M.Node | null | undefined): M.Node[] {
+    if (!node || !this.main.isCanvasActive()) return []
     const toNodeFilter = (edge: M.Edge) => edge.from.node.id === node.id
 
     return this.main.canvas
@@ -109,6 +110,7 @@ class Node {
     const data = this.main.canvas.getData()
 
     this.main.canvas.importData({
+      ...data,
       'edges': [
         ...data.edges,
         {
@@ -150,6 +152,7 @@ class Node {
     const { EPSILON } = this.main.setting;
 
     const fromNode = this.getFromNodes(selection)[0];
+    if (!fromNode) return;
     const toNodes = this.getToNodes(fromNode);
 
     const willInsertedNode = this.main.canvas.createTextNode({
@@ -169,6 +172,7 @@ class Node {
     const data = this.main.canvas.getData();
 
     this.main.canvas.importData({
+      ...data,
       'edges': [
         ...data.edges,
         {

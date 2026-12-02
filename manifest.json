@@ -1,8 +1,8 @@
 {
 	"id": "lovely-mindmap",
 	"name": "Lovely-Mindmap",
-	"version": "1.0.4",
-	"minAppVersion": "0.15.0",
+	"version": "1.0.5",
+	"minAppVersion": "1.1.9",
 	"description": "Build your own knowledge graph with smiles :-)",
 	"author": "shaun",
 	"authorUrl": "https://github.com/xincan1949",

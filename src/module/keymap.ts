@@ -77,7 +77,7 @@ class Keymap {
         endpointOffset: endpointOffset(selection, node),
         distance: calcDistance(selection, node)
       }))
-      .sort((a: M.Node, b: M.Node) => a.distance - b.distance)
+      .sort((a: { distance: number }, b: { distance: number }) => a.distance - b.distance)
 
     if (midpoints.length > 0) {
       this.main.view.zoomToNode(midpoints[0].node)
@@ -104,18 +104,20 @@ class Keymap {
     }
 
     const navigationNode = this.main.node.getNavigationNode()
-    if (!!navigationNode) {
+    if (navigationNode) {
       this.main.view.useCreation(navigationNode)
       return
     }
   }
 
   register(
-    modifiers: any[],
+    modifiers: Modifier[],
     key: string | null,
     func: KeymapEventListener
   ): KeymapEventHandler {
-    return this.main.app.scope.register(modifiers, key, func)
+    return this.main.app.scope.register(modifiers, key, (event, context) => {
+      if (this.main.isCanvasActive()) return func(event, context)
+    })
   }
 
   /**
@@ -128,6 +130,8 @@ class Keymap {
   registerAll(options?: {
     [key in M.NodeActionName]?: () => KeymapEventHandler
   }) {
+    this.unregisterAll()
+    if (!this.main.isCanvasActive()) return
     const { hotkeys } = this.main.setting
 
     const registerHotkey = (action: M.NodeActionName, callback: KeymapEventListener) => {
@@ -150,7 +154,7 @@ class Keymap {
   }
 
   unregisterAll() {
-    this.hotkeys.forEach(key => this.main.app.scope.unregister(key))
+    this.hotkeys.splice(0).forEach(key => this.main.app.scope.unregister(key))
   }
 }
 
