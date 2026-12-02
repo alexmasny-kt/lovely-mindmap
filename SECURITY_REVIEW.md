@@ -54,10 +54,49 @@ toolbar buttons, composition events, and already handled keys keep their native
 behavior. Read-only canvases reject creation and editing before scheduling and
 again before a queued change executes.
 
-The focused regression suite contains 18 tests. Seven fail when the same suite
+The 1.0.6 focused regression suite contained 18 tests. Seven fail when that suite
 is run against the exact 1.0.5 source; all pass with this correction. The focus
 transition is simulated in the tests. This is not a full Obsidian/Electron UI
 test and does not establish that every installed-plugin conflict is resolved.
+
+## Focus and persistence follow-up in 1.0.7
+
+Canvas navigation is restricted to keyboard events originating in the active
+Canvas. Sidebar inputs, editors and embedded viewers retain their own handling.
+Leaving the card editor restores Canvas focus. Backspace and Delete use native
+Canvas deletion, including when a floating toolbar button has focus; this does
+not delete an underlying note represented by a file card. Creation saves the
+card, connecting edge and final positions together, fixing omitted edges in
+saved files and undo/redo history. Diagnostics show both the loaded code version
+and manifest version without note text, filenames, paths or network transmission.
+
+## Confirmed Tasks conflict and correction in 1.0.8
+
+Tasks 8.4.0 registers a global exact-key Tab callback that returns true when no
+suggestion is active. Obsidian 1.15.1 stops at the first matching exact-key
+handler, so a later Lovely handler was never reached and native traversal moved
+focus to Remove. Disabling Tasks leaves that registration in the application
+scope. This is a compatibility/lifecycle defect, not evidence of malicious code.
+
+The failure was reproduced in the real official Obsidian 1.15.1 renderer with
+Tasks loaded first, including the user's screenshot combination of Lovely 1.0.6
+and Notebook Navigator 3.4.3. Reversing the clean load order also confirmed the
+cause. Source: [Tasks Tab registration](https://github.com/obsidian-tasks-group/obsidian-tasks/blob/9173205606e49846f456caf438fdc0e5baded77e/src/Suggestor/EditorSuggestorPopup.ts#L27-L43).
+
+Lovely 1.0.8 installs its navigation handlers in the active Canvas view scope
+and removes them from their original scope on teardown. Public Scope APIs
+normalize platform modifiers. Wildcard registrations with explicit matching
+allow rejected events to continue to parent scopes; accepted actions synchronously
+return false. No other plugin's handlers are changed.
+
+The 33-test regression suite passes. In real Obsidian 1.15.1 on Linux with Tasks
+8.4.0 loaded first and Navigator 3.4.3 enabled, checks passed for Canvas Tab,
+native iframe indentation, Ctrl+Escape, toolbar Delete/Backspace and undo, actual
+Tasks suggestions in an embedded Markdown file, sidebar focus, and handler
+cleanup. The isolated test launcher bypassed only Electron's single-instance
+profile lock because Unix sockets were unavailable. Canvas, the renderer and
+production plugin code were not patched. This does not explain or validate a
+macOS-specific Cmd+Escape failure.
 
 ## Verification
 
@@ -77,8 +116,9 @@ installed plugin.
 
 ## Limits and operation
 
-- Tests do not run a real Obsidian/Electron installation. Canvas exposes internal
-  APIs that can change between Obsidian versions.
+- Automated unit tests use mocked Obsidian APIs; the separate real-host checks
+  above cover specific desktop flows. Canvas internal APIs can change between
+  Obsidian versions, and macOS-specific key delivery was not tested.
 - Community plugins inherit Obsidian's access; this patch does not add a sandbox.
 - An old plugin instance can retain listeners until Obsidian is restarted.
   Restart once when replacing the original version.

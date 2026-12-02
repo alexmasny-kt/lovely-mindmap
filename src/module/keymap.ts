@@ -1,4 +1,4 @@
-import { KeymapContext, KeymapEventHandler, Modifier } from 'obsidian'
+import { KeymapContext, KeymapEventHandler, Modifier, Scope } from 'obsidian'
 import { Node } from './node'
 import LovelyMindmap from '../main'
 import autobind from 'autobind-decorator'
@@ -169,8 +169,27 @@ class Keymap {
     key: string | null,
     func: ShortcutAction,
     options: { allowCanvasMenuButton?: boolean } = {}
-  ): KeymapEventHandler {
-    return this.main.app.scope.register(modifiers, key, (event, context) => {
+  ): KeymapEventHandler | null {
+    const scope = this.getCanvasScope()
+    if (!scope) return null
+    // Let Obsidian normalize platform modifiers (especially Mod) through its
+    // public API, without installing a matcher into any live scope.
+    const matcherScope = new Scope()
+    const matcher = matcherScope.register(modifiers, key, () => {})
+    const compiledModifiers = matcher.modifiers
+    const compiledKey = matcher.key
+    matcherScope.unregister(matcher)
+
+    // View scopes run before the application scope. A global exact-key handler
+    // in another plugin (Tasks 8.4.0's Tab handler, for example) otherwise stops
+    // dispatch before Canvas receives the key, even when it performs no action.
+    // A wildcard must be used here too: returning undefined from an exact-key
+    // handler stops parent-scope dispatch. The wildcard lets editors, Tasks
+    // suggestions and other commands receive keys that Canvas does not accept.
+    return scope.register(null, null, (event, context) => {
+      if (compiledModifiers !== null && compiledModifiers !== context.modifiers) return
+      if (compiledKey && compiledKey !== context.vkey &&
+        compiledKey.toLowerCase() !== context.key?.toLowerCase()) return
       if (!this.main.isCanvasActive() || event.defaultPrevented || event.isComposing ||
         !this.isCanvasEvent(event) || this.isInteractiveTarget(event, options.allowCanvasMenuButton)) return
 
@@ -181,6 +200,11 @@ class Keymap {
     })
   }
 
+  getCanvasScope(): Scope | null {
+    if (!this.main.isCanvasActive()) return null
+    return this.main.app.workspace.activeLeaf?.view.scope ?? null
+  }
+
   /**
    * priority: options > config > default
    * 1. options: function argument
@@ -189,19 +213,21 @@ class Keymap {
    * @param options 
    */
   registerAll(options?: {
-    [key in M.NodeActionName]?: () => KeymapEventHandler
+    [key in M.NodeActionName]?: () => KeymapEventHandler | null
   }) {
     this.unregisterAll()
     if (!this.main.isCanvasActive()) return
     const { hotkeys } = this.main.setting
 
     const registerHotkey = (action: M.NodeActionName, callback: ShortcutAction) => {
+      let handler: KeymapEventHandler | null
       if (options?.[action]) {
-        this.hotkeys.push(options[action]());
+        handler = options[action]();
       } else {
         const [modifier, key] = convertHotkey2Array(hotkeys[action]);
-        this.hotkeys.push(this.register(modifier, key, callback));
+        handler = this.register(modifier, key, callback);
       }
+      if (handler) this.hotkeys.push(handler);
     };
 
     registerHotkey('Focus', this.focusNode);
@@ -212,12 +238,14 @@ class Keymap {
     registerHotkey('ArrowRight', this.nodeNavigation);
     registerHotkey('ArrowUp', this.nodeNavigation);
     registerHotkey('ArrowDown', this.nodeNavigation);
-    this.hotkeys.push(this.register([], 'Backspace', this.node.deleteSelectedNode, { allowCanvasMenuButton: true }));
-    this.hotkeys.push(this.register([], 'Delete', this.node.deleteSelectedNode, { allowCanvasMenuButton: true }));
+    for (const key of ['Backspace', 'Delete']) {
+      const handler = this.register([], key, this.node.deleteSelectedNode, { allowCanvasMenuButton: true })
+      if (handler) this.hotkeys.push(handler)
+    }
   }
 
   unregisterAll() {
-    this.hotkeys.splice(0).forEach(key => this.main.app.scope.unregister(key))
+    this.hotkeys.splice(0).forEach(key => key.scope.unregister(key))
   }
 }
 

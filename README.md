@@ -2,6 +2,27 @@
 
 Obsidian canvas plugin to build your own knowledge graph with smiles : )
 
+## Tasks compatibility update 1.0.8
+
+Canvas navigation shortcuts now run in the active Canvas view's keyboard scope.
+This fixes a reproduced conflict with **Tasks 8.4.0**: its global `Tab` handler
+could stop a later Lovely-Mindmap handler even without an open task suggestion.
+With Tasks loaded first, native focus traversal then selected **Remove** instead
+of creating a child card. The conflict was reproduced with the screenshot's
+**Lovely-Mindmap 1.0.6** and **Notebook Navigator 3.4.3** versions too.
+
+The new handlers consume only accepted Canvas actions and pass other events to
+their parent scope. Text indentation, Tasks suggestions and sidebar controls
+retain their own keyboard handling. Switching canvases or disabling the plugin
+removes the handlers from the view where they were installed. Diagnostics now
+also report whether the Canvas scope exists and how many Lovely handlers it owns.
+
+Fully restart Obsidian after installing this update. Tasks 8.4.0 can leave its
+global Tab handler behind after it is disabled, so toggling plugins alone is not
+a reliable way to test this conflict. Tasks can remain enabled with this update.
+The reproduced Tab conflict does not establish a cause for a macOS-specific
+`Cmd+Escape` failure; the diagnostics command remains available for that case.
+
 ## Canvas focus and deletion update 1.0.7
 
 - `Backspace` and `Delete` remove a single selected card using Canvas's own
@@ -57,7 +78,7 @@ text editing automatically; it is off by default. The three card-creation
 shortcuts can also be changed there.
 
 If the shortcuts do not respond, check that **Loaded code** and **Manifest** in
-Lovely-Mindmap's settings both show `1.0.7`. After selecting a card, run
+Lovely-Mindmap's settings both show `1.0.8`. After selecting a card, run
 **Lovely-Mindmap: Show shortcut diagnostics** from the command palette to inspect
 the loaded bindings and state. **Lovely-Mindmap: Blur node** can also be run from
 the palette; its keyboard shortcut is configured in Obsidian's Hotkeys settings.
@@ -138,6 +159,23 @@ The harness did not patch Canvas, the renderer or the production plugin bundle. 
 does not validate macOS-specific key delivery or a user's custom hotkey setup.
 If the reported complete shortcut failure persists, use the diagnostics command
 to establish the actual loaded build and bindings before changing more code.
+
+### Runtime verification for 1.0.8
+
+The production bundle was checked in the same official Obsidian **1.15.1**
+Linux application with **Tasks 8.4.0** loaded before Lovely-Mindmap and
+**Notebook Navigator 3.4.3** enabled. `Tab` created a child and retained Canvas
+focus. Native indentation in the text-card iframe, `Ctrl+Escape` followed by
+another child-creation shortcut, and deletion from floating toolbar buttons
+with full node/edge restoration on undo all passed.
+
+A real Tasks suggestion popup inside a Markdown file card retained its Tab
+indentation behavior and did not create a Canvas card. Navigator sidebar Tab
+left the graph unchanged; sidebar Delete opened Navigator's own confirmation,
+which was cancelled. Leaving the Canvas removed all ten Lovely view handlers.
+The automated suite now contains **33 passing regression tests**. Lint, type
+checking and the production build pass. These checks do not establish how
+`Cmd+Escape` is delivered by macOS or the user's custom hotkey configuration.
 
 ---
 

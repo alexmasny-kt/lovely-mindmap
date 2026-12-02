@@ -112,7 +112,38 @@ function createHarness(initialCanvas = null, savedSettings = null) {
   const readyCallbacks = []
   const keys = new Set()
   const modals = []
-  const viewFor = canvas => ({ getViewType: () => canvas ? 'canvas' : 'markdown', canvas })
+  const compileModifiers = modifiers => modifiers === null ? null : modifiers.map(modifier =>
+    modifier === 'Mod' ? 'Ctrl' : modifier).sort().join(',')
+  class Scope {
+    constructor(parent = null) { this.parent = parent; this.keys = [] }
+    register(modifiers, key, callback) {
+      const handler = { scope: this, modifiers: compileModifiers(modifiers), key, callback }
+      this.keys.push(handler)
+      keys.add(handler)
+      return handler
+    }
+    unregister(handler) {
+      assert.equal(handler.scope, this, 'Handlers must be removed from their original scope')
+      this.keys = this.keys.filter(item => item !== handler)
+      keys.delete(handler)
+    }
+    handle(event, context) {
+      for (const handler of this.keys) {
+        if (handler.modifiers !== null && handler.modifiers !== context.modifiers) continue
+        if (handler.key && handler.key !== context.vkey && handler.key.toLowerCase() !== context.key?.toLowerCase()) continue
+        const result = handler.callback(event, context)
+        // The real Obsidian Scope stops at an exact match, even for undefined.
+        if (result !== undefined || handler.key !== null || handler.modifiers !== null) return result
+      }
+      return this.parent?.handle(event, context)
+    }
+  }
+  const appScope = new Scope()
+  const canvasScopes = new Map()
+  const viewFor = canvas => {
+    if (canvas && !canvasScopes.has(canvas)) canvasScopes.set(canvas, new Scope(appScope))
+    return { getViewType: () => canvas ? 'canvas' : 'markdown', canvas, scope: canvas ? canvasScopes.get(canvas) : appScope }
+  }
   const workspace = {
     activeLeaf: { view: viewFor(initialCanvas) },
     on(event, callback) {
@@ -127,15 +158,7 @@ function createHarness(initialCanvas = null, savedSettings = null) {
   }
   const app = {
     workspace,
-    scope: {
-      get keys() { return [...keys] },
-      register(modifiers, key, callback) {
-        const handler = { modifiers, key, callback }
-        keys.add(handler)
-        return handler
-      },
-      unregister(handler) { keys.delete(handler) },
-    },
+    scope: appScope,
   }
   class Plugin {
     constructor(app, manifest) { this.app = app; this.manifest = manifest; this.events = []; this.commands = [] }
@@ -173,7 +196,7 @@ function createHarness(initialCanvas = null, savedSettings = null) {
     }
     open() { this.opened = true; modals.push(this); this.app.onModalOpen?.() }
   }
-  const obsidian = { Plugin, PluginSettingTab, Modal, apiVersion: '1.15.1', Notice: class {}, Setting: class {} }
+  const obsidian = { Plugin, PluginSettingTab, Modal, Scope, apiVersion: '1.15.1', Notice: class {}, Setting: class {} }
   const module = { exports: {} }
   const context = {
     module, exports: module.exports, console,
@@ -194,7 +217,7 @@ function createHarness(initialCanvas = null, savedSettings = null) {
   const plugin = new module.exports.default(app, { id: 'lovely-mindmap' })
 
   return {
-    plugin, app, keys, timers, listeners, modals,
+    plugin, app, keys, timers, listeners, modals, canvasScopes,
     activate(canvas) {
       workspace.activeLeaf = { view: viewFor(canvas) }
       workspace.emit('active-leaf-change')
@@ -209,10 +232,7 @@ function createHarness(initialCanvas = null, savedSettings = null) {
         callbacks.forEach(timer => timer.callback())
       }
     },
-    press(key, { modifiers = [], target = plugin.canvas?.wrapperEl ?? null, nativeDefault = () => {}, ...eventState } = {}) {
-      const handler = [...keys].find(handler => handler.key === key &&
-        handler.modifiers.join('+') === modifiers.join('+'))
-      assert.ok(handler, `Expected a registered ${key} shortcut`)
+    press(key, { modifiers = [], vkey = key, target = plugin.canvas?.wrapperEl ?? null, nativeDefault = () => {}, ...eventState } = {}) {
       const event = {
         target,
         defaultPrevented: false,
@@ -220,7 +240,7 @@ function createHarness(initialCanvas = null, savedSettings = null) {
         preventDefault() { this.defaultPrevented = true },
         ...eventState,
       }
-      const result = handler.callback(event, { key })
+      const result = (workspace.activeLeaf.view.scope ?? appScope).handle(event, { key, vkey, modifiers: compileModifiers(modifiers) })
       // Match Obsidian's Scope/Keymap contract, then the browser default action.
       if (result === false) event.preventDefault()
       if (!event.defaultPrevented) nativeDefault()
@@ -377,7 +397,7 @@ test('layout events initialize a Canvas that was not ready at activation', async
   const h = createHarness(null)
   await h.plugin.onload()
   const canvas = makeCanvas('late')
-  const view = { getViewType: () => 'canvas' }
+  const view = { getViewType: () => 'canvas', scope: h.app.scope }
   h.app.workspace.activeLeaf = { view }
   h.app.workspace.emit('active-leaf-change')
   assert.equal(h.keys.size, 0)
@@ -707,11 +727,12 @@ test('diagnostics capture shortcut state before the modal without mutating or le
     bound: true, active: true, readonly: false, selectionCount: 1, editingCount: 1, focusedCount: 1,
   })
   assert.deepEqual(snapshot.matchingGlobalPlainTabHandlers, [
-    { owner: 'lovely-mindmap', key: 'Tab', modifiers: 'none' },
     { owner: 'other', key: 'Tab', modifiers: 'none' },
     { owner: 'other', key: 'any', modifiers: 'any' },
   ])
   assert.equal(snapshot.registeredHandlerCount, 10)
+  assert.equal(snapshot.canvasScopeHandlerCount, 10)
+  assert.equal(snapshot.canvasScopeAvailable, true)
   assert.equal(snapshot.configuredHotkeys.CreateChild, 'Tab')
   assert.deepEqual(snapshot.blurNodeCommand, {
     registered: true,
@@ -885,4 +906,69 @@ test('child and sibling creation save a complete card, edge and layout in one hi
     assert.notEqual(existing.y, 0, 'This case must exercise relayout of an existing card')
     assert.equal(saved.customMetadata.retained, true)
   }
+})
+
+test('Canvas Tab wins over an earlier global Tasks-style handler without altering that handler', async () => {
+  const canvas = makeCanvas('A')
+  const h = createHarness(canvas)
+  let taskCalls = 0
+  const tasksHandler = h.app.scope.register([], 'Tab', () => { taskCalls++; return true })
+  await h.plugin.onload()
+  assert.deepEqual(h.app.scope.keys, [tasksHandler], 'Lovely must not add global keyboard handlers')
+  assert.equal(h.canvasScopes.get(canvas).keys.length, 10)
+  let nativeFocusMoves = 0
+  assert.equal(h.press('Tab', { nativeDefault() { nativeFocusMoves++ } }).result, false)
+  h.flush()
+  assert.equal(canvas.created.length, 1)
+  assert.equal(taskCalls, 0)
+  assert.equal(nativeFocusMoves, 0)
+
+  h.activate(null)
+  assert.equal(h.canvasScopes.get(canvas).keys.length, 0, 'Leaving a Canvas removes its local handlers')
+  assert.equal(h.press('Tab').result, true)
+  assert.equal(taskCalls, 1)
+  h.plugin.unload()
+  assert.deepEqual(h.app.scope.keys, [tasksHandler], 'Disabling Lovely must preserve another plugin’s handlers')
+  assert.equal(h.keys.size, 1)
+})
+
+test('unhandled Canvas keys still reach parent-scope editor suggestions and sidebar handlers', async () => {
+  const canvas = makeCanvas('A')
+  const h = createHarness(canvas)
+  let suggestionOpen = true
+  let taskCalls = 0
+  h.app.scope.register([], 'Tab', () => { taskCalls++; return suggestionOpen ? false : true })
+  await h.plugin.onload()
+  const iframeEditor = { nodeType: 1, isContentEditable: true, closest: () => null }
+  canvas.nodes[0].isEditing = true
+  assert.equal(h.press('Tab', { target: iframeEditor, composedPath: () => [{}] }).result, false)
+  assert.equal(taskCalls, 1, 'The Tasks suggestion must still be able to accept Tab inside the editor')
+  canvas.nodes[0].isEditing = false
+  suggestionOpen = false
+  const sidebar = { nodeType: 1, closest: () => null }
+  let nativeKeys = 0
+  assert.equal(h.press('Tab', { target: sidebar, nativeDefault() { nativeKeys++ } }).result, true)
+  assert.equal(taskCalls, 2)
+  assert.equal(nativeKeys, 1)
+  assert.equal(canvas.created.length, 0)
+  assert.equal(h.timers.size, 0)
+})
+
+test('scoped matching retains exact modifiers, virtual keys and case-insensitive letters', async () => {
+  const canvas = makeCanvas('A')
+  const h = createHarness(canvas)
+  await h.plugin.onload()
+  let parentCalls = 0
+  h.app.scope.register(['Shift'], 'Tab', () => { parentCalls++; return false })
+  assert.equal(h.press('Tab', { modifiers: ['Shift'] }).result, false)
+  assert.equal(parentCalls, 1, 'Shift+Tab must not be interpreted as the configured plain Tab')
+  assert.equal(h.timers.size, 0)
+  assert.equal(h.press('f', { vkey: '' }).result, false)
+  h.flush()
+  assert.equal(canvas.nodes[0].edits, 1)
+  h.plugin.keymap.blurNode()
+  assert.equal(h.press('unmapped-character', { vkey: 'F' }).result, false)
+  h.flush()
+  assert.equal(canvas.nodes[0].edits, 2)
+  assert.equal(canvas.created.length, 0)
 })

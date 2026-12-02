@@ -59,6 +59,7 @@ export function collectShortcutDiagnostics(main: LovelyMindmap) {
   const scope = record(main.app.scope)
   const globalHandlers = Array.isArray(scope?.keys) ? scope.keys : null
   const ownHandlers = new Set<unknown>(main.keymap.hotkeys)
+  const canvasScope = main.keymap.getCanvasScope()
   const matchingTabHandlers = globalHandlers?.flatMap(handler => {
     const entry = record(handler)
     if (!entry || (entry.key !== null && (typeof entry.key !== 'string' || entry.key.toLowerCase() !== 'tab'))) return []
@@ -97,6 +98,8 @@ export function collectShortcutDiagnostics(main: LovelyMindmap) {
       focusedCount: selected.filter(node => node?.isFocused === true).length,
     },
     registeredHandlerCount: main.keymap.hotkeys.length,
+    canvasScopeAvailable: !!canvasScope,
+    canvasScopeHandlerCount: main.keymap.hotkeys.filter(handler => handler.scope === canvasScope).length,
     configuredHotkeys: {
       Focus: configured.Focus,
       CreateChild: configured.CreateChild,
